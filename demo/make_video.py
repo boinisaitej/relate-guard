@@ -3,8 +3,13 @@
 Every scene runs the actual command against store/code_impact.rl, captures its
 (colored) output, and draws it as terminal frames with a caption bar.
 
-    pip install pillow imageio imageio-ffmpeg
-    python demo/make_video.py            # -> demo/relate-guard-demo.mp4
+    pip install -r demo/requirements.txt
+    python demo/make_video.py              # -> demo/relate-guard-demo.mp4, with a male voice-over
+    python demo/make_video.py --no-voice   # silent
+
+The voice-over uses Microsoft's neural text-to-speech through `edge-tts` (needs network;
+the narration text below is all it sends). Voice: $RELATE_GUARD_VOICE, default en-US-AndrewNeural.
+Clips are cached in .cache/tts/. Each scene is held until its narration has finished.
 """
 from __future__ import annotations
 
@@ -24,6 +29,38 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "demo" / "relate-guard-demo.mp4"
+VOICE = None if "--no-voice" in sys.argv else os.environ.get("RELATE_GUARD_VOICE", "en-US-AndrewNeural")
+TTS_CACHE = ROOT / ".cache" / "tts"
+GAP_S = 0.8   # silence after each narration line before the next scene
+
+NARRATION = {
+    "intro": "relate-guard. Air-traffic control for AI coding agents, built on one single-file Relate graph.",
+    "fails": "A checkout test is off by one cent. The newest commit touched payments, so a simple search would start there.",
+    "triage": "Triage walks the graph from the failing test, through every function it calls, to the commits that "
+              "touched that code. The tax rounding commit ranks first. The newest commit is ruled out, because no "
+              "path connects it to the test. And this test was written for a past incident: one forty-two.",
+    "similar": "From the symptom alone, a vector index finds that past incident. Graph hops add how it was fixed, and "
+               "show that its code changed again two days ago. That is a regression.",
+    "hook": "Now an agent tries to edit tax dot py. A Claude Code hook asks the graph first, and blocks the first edit "
+            "with a briefing: what depends on it, the past incident, the tests to run, and who should review.",
+    "collide": "A second agent edits discounts dot py, a different file, so git would merge it cleanly. The graph "
+               "knows discounts depends on tax, and that four tests could break. It warns the agent before they collide.",
+    "claims": "Every session and claim lives in the same file, so any agent or CI job can see who is working where.",
+    "race": "Eight agents claim the same file at the same instant. Relate's transactions serialize them. Exactly one "
+            "wins, and no update is lost.",
+    "viz": "Here is the picture: each agent, the modules it claims, and why they collide.",
+    "requests": "This is not a toy. On the real requests repository, incidents are mined from the git history, and a "
+                "symptom finds the right revert.",
+    "backtest": "But does the risk score actually work? We replayed nearly two thousand real commits, scoring each one "
+                "with only what was known before it. Reviewing the riskiest fifth catches about twice as many future "
+                "reverts as random review.",
+    "paraphrase": "Bug reports rarely use the incident's own words. Plain word matching gets four of twelve. With a "
+                  "small local neural model, the graph matches ten of twelve.",
+    "loop": "Finally, the loop closes. The fix is applied, exactly the five tests the graph selected pass, and the new "
+            "incident is recorded in one transaction. Next time, the graph remembers.",
+    "outro": "relate-guard. One local file, and every agent sees what its change will hit, before it hits. "
+             "The code is on GitHub.",
+}
 W, H, FPS = 1920, 1080, 15
 TOP, BOTTOM = 96, 150               # title bar / caption bar heights
 PAD_X, LINE_H, FONT_PX = 48, 29, 22
@@ -131,15 +168,77 @@ class Video:
         self.w = imageio.get_writer(str(path), fps=FPS, codec="libx264", quality=7,
                                     pixelformat="yuv420p", macro_block_size=8)
         self.frames = 0
+        self.last, self.cues, self._open = None, [], None
+
+    def narrate(self, key):
+        """Start a scene's narration; the scene is held until it has been spoken."""
+        self._end_cue()
+        if VOICE:
+            clip, seconds = tts(NARRATION[key])
+            self._open = (self.frames, clip, seconds)
+
+    def _end_cue(self):
+        if self._open:
+            start, clip, seconds = self._open
+            short = int((seconds + GAP_S) * FPS) - (self.frames - start)
+            if short > 0 and self.last is not None:
+                self.add(self.last, short)
+            self.cues.append((start / FPS, clip))
+            self._open = None
 
     def add(self, img, n=1):
+        self.last = img
         arr = np.asarray(img)
         for _ in range(n):
             self.w.append_data(arr)
         self.frames += n
 
     def close(self):
+        self._end_cue()
         self.w.close()
+
+
+# ------------------------------------------------------------------ voice-over
+
+FFMPEG = __import__("imageio_ffmpeg").get_ffmpeg_exe()
+SR = 24000
+
+
+def tts(text: str):
+    """-> (wav path, seconds). Cached by voice + text."""
+    import hashlib
+    import wave
+    TTS_CACHE.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{VOICE}|{text}".encode()).hexdigest()[:16]
+    wav = TTS_CACHE / f"{key}.wav"
+    if not wav.exists():
+        import asyncio
+        import edge_tts
+        mp3 = TTS_CACHE / f"{key}.mp3"
+        asyncio.run(edge_tts.Communicate(text, VOICE).save(str(mp3)))
+        subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", str(mp3), "-ac", "1", "-ar", str(SR), str(wav)],
+                       check=True)
+        mp3.unlink()
+    with wave.open(str(wav)) as w:
+        return wav, w.getnframes() / w.getframerate()
+
+
+def mux(silent: Path, cues, seconds: float, out: Path):
+    """Lay each narration clip at its scene's start time and add the track to the video."""
+    import wave
+    track = np.zeros(int(seconds * SR) + SR, dtype=np.int16)
+    for start, clip in cues:
+        with wave.open(str(clip)) as w:
+            pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+        i = int(start * SR) + int(0.25 * SR)   # a beat after the cut
+        track[i:i + len(pcm)] = pcm[: len(track) - i]
+    voice = silent.with_suffix(".wav")
+    with wave.open(str(voice), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR)
+        w.writeframes(track.tobytes())
+    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", str(silent), "-i", str(voice), "-c:v", "copy",
+                    "-c:a", "aac", "-b:a", "128k", "-shortest", str(out)], check=True)
+    voice.unlink()
 
 
 # -------------------------------------------------------------------- scenes
@@ -203,9 +302,16 @@ def hook_text(raw: str) -> str:
 def main():
     py = sys.executable
     rg = [py, "-m", "relate_guard"]
-    v = Video(OUT)
+    if VOICE:
+        try:
+            import edge_tts  # noqa: F401
+        except ImportError:
+            sys.exit("the voice-over needs edge-tts: pip install -r demo/requirements.txt (or pass --no-voice)")
+    silent = OUT.with_name(OUT.stem + ".silent.mp4") if VOICE else OUT
+    v = Video(silent)
     test = "test_order_total_rounds_tax_once"
 
+    v.narrate("intro")
     card(v, "relate-guard", "Air-traffic control for coding agents, on one Relate file",
          ["1  prove which recent commits can and CANNOT explain a failing test",
           "2  detect a returning incident: vector index + graph hops",
@@ -215,12 +321,14 @@ def main():
           "  backtested on 1,982 real psf/requests commits · Claude Code hooks · embedded · offline"], 6)
 
     out = run([py, "-m", "pytest", "examples/shopfront", "-q", "--tb=line", "-p", "no:cacheprovider"])
+    v.narrate("fails")
     terminal_scene(v, "A test fails", "A checkout test is off by one cent. The newest commit touched payments; "
                    "a flat 'what changed lately?' search would start there.",
                    "real output", "python -m pytest examples/shopfront -q --tb=line", out, hold=3)
 
     out = run(rg + ["triage", test])
     out = out.split("\nIf you fix")[0]
+    v.narrate("triage")
     terminal_scene(v, "1 · Prove which commits can, and cannot, cause it",
                    "Test -COVERS-> Function -CALLS*-> Function <-DEFINES- Module -TOUCHED_BY-> Commit. e41c9d2 ranks first; "
                    "the newest commit is RULED OUT (no path). INC-142: this test was written for it.",
@@ -228,6 +336,7 @@ def main():
 
     sym = "checkout total is one cent lower than the invoice"
     out = run(rg + ["similar", sym, "--k", "1"])
+    v.narrate("similar")
     terminal_scene(v, "2 · A returning incident", "A Relate VECTOR INDEX finds the closest past incident; graph hops add its "
                    "fix, its regression test, and what changed there since: e41c9d2, two days ago.",
                    "vector + graph", f'python -m relate_guard similar "{sym}" --k 1', out, hold=6)
@@ -250,34 +359,40 @@ def main():
         edit = lambda s, f: {**s, "hook_event_name": "PreToolUse", "tool_name": "Edit",
                              "tool_input": {"file_path": f"{s['cwd']}/examples/shopfront/{f}"}}
         first = hook(edit(a, "shop/pricing/tax.py"))
+        v.narrate("hook")
         terminal_scene(v, "3 · Stopped before a risky edit (Claude Code PreToolUse hook)",
                        "Agent A tries to Edit tax.py. The hook queries Relate and denies the FIRST edit with a briefing: "
                        "dependents, endpoints, INC-142, tests to run, reviewers. The retry is allowed.",
                        "hook on Edit", "claude[fix-rounding] › Edit(shop/pricing/tax.py)", hook_text(first), hold=7)
         hook(edit(a, "shop/pricing/tax.py"))
         second = hook(edit(b, "shop/pricing/discounts.py"))
+        v.narrate("collide")
         terminal_scene(v, "4 · Two agents, different files, same blast radius",
                        "Agent B edits discounts.py, which git would merge cleanly. The graph sees discounts.py -> tax.py "
                        "and 4 tests both edits can break, and warns B once, inside its own hook.",
                        "multi-agent", "claude[promo-codes] › Edit(shop/pricing/discounts.py)", hook_text(second), hold=7)
         out = run(rg + ["--store", str(store), "agents"])
+        v.narrate("claims")
         terminal_scene(v, "4 · Live claims in the shared graph",
                        "Every session and claim is in the same .rl file: AgentSession -CLAIMS-> Module. Any agent or CI "
                        "job can ask who is working where, and why it collides.",
                        "shared state", "python -m relate_guard agents", out, hold=5)
 
     out = run([py, "demo/race.py"])
+    v.narrate("race")
     terminal_scene(v, "4 · Safe under real concurrency",
                    "8 agent processes claim tax.py at the same moment. Relate's single-writer lock + one transaction "
                    "per claim: exactly one is clear, each later one sees every earlier claim. No lost update.",
                    "transactions", "python demo/race.py", out, hold=5)
 
+    v.narrate("viz")
     image_scene(v, "4 · See it: who claims what, and why it collides",
                 "python -m relate_guard viz agents → agents (yellow) → claimed modules → DEPENDS_ON and the shared "
                 "tests' call chains (relate.viz + neo4j-viz).", "graph view", ROOT / "docs" / "agents-graph.png", 5)
 
     out = run(rg + ["--store", "store/requests.rl", "similar", "proxy url without a scheme breaks requests",
                     "--k", "1", "--days", "365"])
+    v.narrate("requests")
     terminal_scene(v, "Real repository: psf/requests, 4,696 commits",
                    "Incidents mined from the real history (reverts, regression fixes) with GitHub links. A symptom finds "
                    "the revert of 'Proxy urls should have explicit schemes'.",
@@ -285,6 +400,7 @@ def main():
                    out, hold=6)
 
     out = run(rg + ["--store", "store/requests.rl", "backtest"]).split("The reverted commits")[0].rsplit("\n", 1)[0]
+    v.narrate("backtest")
     terminal_scene(v, "5 · Does the score work? Replay the real history",
                    "Each of 1,982 psf/requests commits is scored with only what was known BEFORE it. Reviewing the "
                    "riskiest 20% catches 38% of the commits later reverted: about 2x random, and better than commit size.",
@@ -293,6 +409,7 @@ def main():
     try:
         import fastembed  # noqa: F401  (scene needs the neural column to make its point)
         out = run([py, "demo/eval_similarity.py"])
+        v.narrate("paraphrase")
         terminal_scene(v, "6 · Symptoms in users' own words",
                        "12 bug reports that share no key words with their incident. Offline hash embedder: 4/12. "
                        "Seeded with --embedder bge-small (local ONNX model): 10/12. The store records which one it uses.",
@@ -302,11 +419,13 @@ def main():
 
     out = run([py, "demo/fix_loop.py"])
     out = out[out.index("[4]"):] if "[4]" in out else out
+    v.narrate("loop")
     terminal_scene(v, "7 · Close the loop: fix, verify, remember",
                    "The fix INC-142 prescribes, then exactly the 5 tests the graph says reach tax.py. INC-150 is written "
                    "in one transaction, and the next symptom search finds it. (--claude: Claude Code writes the fix.)",
                    "scratch copy", "python demo/fix_loop.py", out, hold=8)
 
+    v.narrate("outro")
     card(v, "Try it", "pip install -r requirements.txt · python -m relate_guard triage test_order_total_rounds_tax_once",
          ["store/code_impact.rl · store/requests.rl     persistent single-file Relate stores",
           "queries/*.cypher                          multi-hop, vector and collision queries",
@@ -316,6 +435,9 @@ def main():
           "relate_guard backtest                     score vs real reverts, point in time",
           "python -m relate_guard seed --repo <your repo> --git     index your own code"], 6)
     v.close()
+    if VOICE:
+        mux(silent, v.cues, v.frames / FPS, OUT)
+        silent.unlink()
     print(f"wrote {OUT}  ({v.frames / FPS:.0f}s, {OUT.stat().st_size / 1e6:.1f} MB)")
 
 

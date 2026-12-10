@@ -2,3 +2,4 @@ pillow>=10
 imageio>=2.34
 imageio-ffmpeg>=0.5
 numpy
+edge-tts>=6.1
