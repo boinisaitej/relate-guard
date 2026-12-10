@@ -17,7 +17,9 @@ jobs:
           python -m relate_guard --json --store store/requests.rl backtest > /tmp/bt.json
           python -c "import json;r=json.load(open('/tmp/bt.json'));a=r['guard']['auc'];print('AUC',a);assert a>0.6, a"
       - name: Concurrent agents are serialized (8 processes, exactly 1 clean claim)
-        run: python demo/race.py | tee /tmp/race.txt && grep -q "clean claims: 1 of 8" /tmp/race.txt
+        run: |
+          python demo/race.py | tee /tmp/race.txt
+          grep -q "clean claims: 1 of 8" /tmp/race.txt
       - name: Tool tests (seed into a temp store and verify answers)
         run: python -m pytest -q
       - name: Committed store is reproducible from the seed
