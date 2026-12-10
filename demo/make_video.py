@@ -34,32 +34,17 @@ TTS_CACHE = ROOT / ".cache" / "tts"
 GAP_S = 0.8   # silence after each narration line before the next scene
 
 NARRATION = {
-    "intro": "relate-guard. Air-traffic control for AI coding agents, built on one single-file Relate graph.",
-    "fails": "A checkout test is off by one cent. The newest commit touched payments, so a simple search would start there.",
-    "triage": "Triage walks the graph from the failing test, through every function it calls, to the commits that "
-              "touched that code. The tax rounding commit ranks first. The newest commit is ruled out, because no "
-              "path connects it to the test. And this test was written for a past incident: one forty-two.",
-    "similar": "From the symptom alone, a vector index finds that past incident. Graph hops add how it was fixed, and "
-               "show that its code changed again two days ago. That is a regression.",
-    "hook": "Now an agent tries to edit tax dot py. A Claude Code hook asks the graph first, and blocks the first edit "
-            "with a briefing: what depends on it, the past incident, the tests to run, and who should review.",
-    "collide": "A second agent edits discounts dot py, a different file, so git would merge it cleanly. The graph "
-               "knows discounts depends on tax, and that four tests could break. It warns the agent before they collide.",
-    "claims": "Every session and claim lives in the same file, so any agent or CI job can see who is working where.",
-    "race": "Eight agents claim the same file at the same instant. Relate's transactions serialize them. Exactly one "
-            "wins, and no update is lost.",
-    "viz": "Here is the picture: each agent, the modules it claims, and why they collide.",
-    "requests": "This is not a toy. On the real requests repository, incidents are mined from the git history, and a "
-                "symptom finds the right revert.",
-    "backtest": "But does the risk score actually work? We replayed nearly two thousand real commits, scoring each one "
-                "with only what was known before it. Reviewing the riskiest fifth catches about twice as many future "
-                "reverts as random review.",
-    "paraphrase": "Bug reports rarely use the incident's own words. Plain word matching gets four of twelve. With a "
-                  "small local neural model, the graph matches ten of twelve.",
-    "loop": "Finally, the loop closes. The fix is applied, exactly the five tests the graph selected pass, and the new "
-            "incident is recorded in one transaction. Next time, the graph remembers.",
-    "outro": "relate-guard. One local file, and every agent sees what its change will hit, before it hits. "
-             "The code is on GitHub.",
+    'intro': 'relate-guard: air-traffic control for AI coding agents, on one Relate file.',
+    'fails': 'A checkout test is off by one cent. The newest commit touched payments.',
+    'triage': 'Triage walks the graph from the test, through every function it calls, to the commits that touched them. The tax commit ranks first. The newest commit is ruled out: no path reaches the test.',
+    'similar': 'From the symptom alone, a vector index finds the past incident, its fix, and a change to that code two days ago. A regression.',
+    'hook': 'When an agent tries to edit tax dot py, a Claude Code hook asks the graph first, and blocks the edit with the tests to run and who should review.',
+    'collide': 'A second agent edits discounts dot py. Git would merge it cleanly, but the graph sees the dependency on tax, and warns the agent first.',
+    'race': "Eight agents claim one file at the same instant. Relate's transactions let exactly one win.",
+    'backtest': 'Does the score work? On nearly two thousand real commits from the requests project, each scored with only what was known before it, reviewing the riskiest fifth catches twice as many future reverts as random review.',
+    'paraphrase': "With a small local model, symptoms in users' own words find the right incident ten times out of twelve.",
+    'loop': 'Finally, the fix. Exactly the five tests the graph chose pass, and the new incident is recorded, so the graph remembers.',
+    'outro': 'relate-guard. One file, and every agent sees what its change will hit. The code is on GitHub.',
 }
 W, H, FPS = 1920, 1080, 15
 TOP, BOTTOM = 96, 150               # title bar / caption bar heights
@@ -250,7 +235,7 @@ def run(cmd: list[str], stdin: str | None = None, cwd=ROOT) -> str:
     return (p.stdout + p.stderr).rstrip("\n")
 
 
-def terminal_scene(v: Video, title, caption, step, shown_cmd, output, hold=6.0, history=None):
+def terminal_scene(v: Video, title, caption, step, shown_cmd, output, hold=1.5, history=None):
     """Type `shown_cmd`, reveal `output` line by line, then hold."""
     history = list(history or [])
     prompt = [("$ ", ANSI["32"], True)]
@@ -318,28 +303,28 @@ def main():
           "3  stop the agent before a risky edit, with the blast radius it would cause",
           "4  coordinate parallel agents: transactional claims, blast-radius collisions",
           "5  close the loop: fix, verify the blast radius, record the incident",
-          "  backtested on 1,982 real psf/requests commits · Claude Code hooks · embedded · offline"], 6)
+          "  backtested on 1,982 real psf/requests commits · Claude Code hooks · embedded · offline"], 4)
 
     out = run([py, "-m", "pytest", "examples/shopfront", "-q", "--tb=line", "-p", "no:cacheprovider"])
     v.narrate("fails")
     terminal_scene(v, "A test fails", "A checkout test is off by one cent. The newest commit touched payments; "
                    "a flat 'what changed lately?' search would start there.",
-                   "real output", "python -m pytest examples/shopfront -q --tb=line", out, hold=3)
+                   "real output", "python -m pytest examples/shopfront -q --tb=line", out, hold=1.5)
 
     out = run(rg + ["triage", test])
-    out = out.split("\nIf you fix")[0]
+    out = out.split("If you fix")[0].rsplit("\n", 1)[0]   # the heading starts with color codes
     v.narrate("triage")
     terminal_scene(v, "1 · Prove which commits can, and cannot, cause it",
                    "Test -COVERS-> Function -CALLS*-> Function <-DEFINES- Module -TOUCHED_BY-> Commit. e41c9d2 ranks first; "
                    "the newest commit is RULED OUT (no path). INC-142: this test was written for it.",
-                   "multi-hop Cypher", f"python -m relate_guard triage {test}", out, hold=8)
+                   "multi-hop Cypher", f"python -m relate_guard triage {test}", out, hold=1.5)
 
     sym = "checkout total is one cent lower than the invoice"
     out = run(rg + ["similar", sym, "--k", "1"])
     v.narrate("similar")
     terminal_scene(v, "2 · A returning incident", "A Relate VECTOR INDEX finds the closest past incident; graph hops add its "
                    "fix, its regression test, and what changed there since: e41c9d2, two days ago.",
-                   "vector + graph", f'python -m relate_guard similar "{sym}" --k 1', out, hold=6)
+                   "vector + graph", f'python -m relate_guard similar "{sym}" --k 1', out, hold=1.5)
 
     # Two Claude Code sessions in separate worktrees sharing ONE store (scratch copy).
     with tempfile.TemporaryDirectory() as tmp:
@@ -363,48 +348,28 @@ def main():
         terminal_scene(v, "3 · Stopped before a risky edit (Claude Code PreToolUse hook)",
                        "Agent A tries to Edit tax.py. The hook queries Relate and denies the FIRST edit with a briefing: "
                        "dependents, endpoints, INC-142, tests to run, reviewers. The retry is allowed.",
-                       "hook on Edit", "claude[fix-rounding] › Edit(shop/pricing/tax.py)", hook_text(first), hold=7)
+                       "hook on Edit", "claude[fix-rounding] › Edit(shop/pricing/tax.py)", hook_text(first), hold=1.5)
         hook(edit(a, "shop/pricing/tax.py"))
         second = hook(edit(b, "shop/pricing/discounts.py"))
         v.narrate("collide")
         terminal_scene(v, "4 · Two agents, different files, same blast radius",
                        "Agent B edits discounts.py, which git would merge cleanly. The graph sees discounts.py -> tax.py "
                        "and 4 tests both edits can break, and warns B once, inside its own hook.",
-                       "multi-agent", "claude[promo-codes] › Edit(shop/pricing/discounts.py)", hook_text(second), hold=7)
-        out = run(rg + ["--store", str(store), "agents"])
-        v.narrate("claims")
-        terminal_scene(v, "4 · Live claims in the shared graph",
-                       "Every session and claim is in the same .rl file: AgentSession -CLAIMS-> Module. Any agent or CI "
-                       "job can ask who is working where, and why it collides.",
-                       "shared state", "python -m relate_guard agents", out, hold=5)
+                       "multi-agent", "claude[promo-codes] › Edit(shop/pricing/discounts.py)", hook_text(second), hold=1.5)
 
     out = run([py, "demo/race.py"])
     v.narrate("race")
     terminal_scene(v, "4 · Safe under real concurrency",
                    "8 agent processes claim tax.py at the same moment. Relate's single-writer lock + one transaction "
                    "per claim: exactly one is clear, each later one sees every earlier claim. No lost update.",
-                   "transactions", "python demo/race.py", out, hold=5)
-
-    v.narrate("viz")
-    image_scene(v, "4 · See it: who claims what, and why it collides",
-                "python -m relate_guard viz agents → agents (yellow) → claimed modules → DEPENDS_ON and the shared "
-                "tests' call chains (relate.viz + neo4j-viz).", "graph view", ROOT / "docs" / "agents-graph.png", 5)
-
-    out = run(rg + ["--store", "store/requests.rl", "similar", "proxy url without a scheme breaks requests",
-                    "--k", "1", "--days", "365"])
-    v.narrate("requests")
-    terminal_scene(v, "Real repository: psf/requests, 4,696 commits",
-                   "Incidents mined from the real history (reverts, regression fixes) with GitHub links. A symptom finds "
-                   "the revert of 'Proxy urls should have explicit schemes'.",
-                   "store/requests.rl", 'python -m relate_guard --store store/requests.rl similar "proxy url without a scheme"',
-                   out, hold=6)
+                   "transactions", "python demo/race.py", out, hold=1.5)
 
     out = run(rg + ["--store", "store/requests.rl", "backtest"]).split("The reverted commits")[0].rsplit("\n", 1)[0]
     v.narrate("backtest")
     terminal_scene(v, "5 · Does the score work? Replay the real history",
                    "Each of 1,982 psf/requests commits is scored with only what was known BEFORE it. Reviewing the "
                    "riskiest 20% catches 38% of the commits later reverted: about 2x random, and better than commit size.",
-                   "backtest", "python -m relate_guard --store store/requests.rl backtest", out, hold=8)
+                   "backtest", "python -m relate_guard --store store/requests.rl backtest", out, hold=1.5)
 
     try:
         import fastembed  # noqa: F401  (scene needs the neural column to make its point)
@@ -413,7 +378,7 @@ def main():
         terminal_scene(v, "6 · Symptoms in users' own words",
                        "12 bug reports that share no key words with their incident. Offline hash embedder: 4/12. "
                        "Seeded with --embedder bge-small (local ONNX model): 10/12. The store records which one it uses.",
-                       "vector index", "python demo/eval_similarity.py", out, hold=7)
+                       "vector index", "python demo/eval_similarity.py", out, hold=1.5)
     except ImportError:
         print("fastembed not installed: skipping the embedder scene")
 
@@ -423,7 +388,7 @@ def main():
     terminal_scene(v, "7 · Close the loop: fix, verify, remember",
                    "The fix INC-142 prescribes, then exactly the 5 tests the graph says reach tax.py. INC-150 is written "
                    "in one transaction, and the next symptom search finds it. (--claude: Claude Code writes the fix.)",
-                   "scratch copy", "python demo/fix_loop.py", out, hold=8)
+                   "scratch copy", "python demo/fix_loop.py", out, hold=1.5)
 
     v.narrate("outro")
     card(v, "Try it", "pip install -r requirements.txt · python -m relate_guard triage test_order_total_rounds_tax_once",
@@ -433,7 +398,7 @@ def main():
           "python demo/race.py                       8 concurrent agents, exactly 1 clean claim",
           "python demo/fix_loop.py [--claude]        failing test -> fix -> verified -> remembered",
           "relate_guard backtest                     score vs real reverts, point in time",
-          "python -m relate_guard seed --repo <your repo> --git     index your own code"], 6)
+          "python -m relate_guard seed --repo <your repo> --git     index your own code"], 4)
     v.close()
     if VOICE:
         mux(silent, v.cues, v.frames / FPS, OUT)
