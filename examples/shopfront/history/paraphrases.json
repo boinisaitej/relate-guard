@@ -1,0 +1,17 @@
+{
+  "note": "Symptom reports written WITHOUT the incident's own key words, to test meaning rather than word overlap. Used by demo/eval_similarity.py.",
+  "queries": [
+    {"text": "customer paid a penny less than the bill said", "expect": "INC-142"},
+    {"text": "receipt amount and statement disagree by a few pennies", "expect": "INC-142"},
+    {"text": "VAT sum is slightly wrong on carts with many cheap things", "expect": "INC-142"},
+    {"text": "we sold more mugs than we had in the warehouse", "expect": "INC-131"},
+    {"text": "people bought products that were already gone", "expect": "INC-131"},
+    {"text": "inventory went negative during the flash sale", "expect": "INC-131"},
+    {"text": "card billed twice when the bank was slow to answer", "expect": "INC-118"},
+    {"text": "shopper paid double after the payment provider hung", "expect": "INC-118"},
+    {"text": "same purchase debited two times from one account", "expect": "INC-118"},
+    {"text": "everyone gets signed out whenever we ship a release", "expect": "INC-097"},
+    {"text": "shoppers have to log in again after each rollout", "expect": "INC-097"},
+    {"text": "login state is wiped when the new version goes live", "expect": "INC-097"}
+  ]
+}

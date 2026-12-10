@@ -1,0 +1,27 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install -r requirements.txt
+      - name: Query the committed store (read-only)
+        run: python -m relate_guard triage test_order_total_rounds_tax_once
+      - name: Real-repo store (psf/requests) answers read-only
+        run: python -m relate_guard --store store/requests.rl guard src/requests/sessions.py
+      - name: Backtest on real history (guard score must beat a coin flip)
+        run: |
+          python -m relate_guard --json --store store/requests.rl backtest > /tmp/bt.json
+          python -c "import json;r=json.load(open('/tmp/bt.json'));a=r['guard']['auc'];print('AUC',a);assert a>0.6, a"
+      - name: Concurrent agents are serialized (8 processes, exactly 1 clean claim)
+        run: python demo/race.py | tee /tmp/race.txt && grep -q "clean claims: 1 of 8" /tmp/race.txt
+      - name: Tool tests (seed into a temp store and verify answers)
+        run: python -m pytest -q
+      - name: Committed store is reproducible from the seed
+        run: |
+          python -m relate_guard --store /tmp/fresh.rl seed --json > /tmp/fresh.json
+          python -m relate_guard --json stats > /tmp/committed.json
+          python -c "import json;f=json.load(open('/tmp/fresh.json'));c=json.load(open('/tmp/committed.json'));assert f['nodes']=={r['label']:r['n'] for r in c['labels']}, (f, c);print('store matches seed')"
